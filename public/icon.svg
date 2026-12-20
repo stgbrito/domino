@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1B2230" />
+      <stop offset="100%" stop-color="#090B10" />
+    </linearGradient>
+    <linearGradient id="tile" x1="40" y1="22" x2="88" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.22)" />
+      <stop offset="55%" stop-color="rgba(255,255,255,0.06)" />
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)" />
+    </linearGradient>
+    <linearGradient id="rim" x1="36" y1="18" x2="92" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.55)" />
+      <stop offset="50%" stop-color="rgba(255,255,255,0.12)" />
+      <stop offset="100%" stop-color="rgba(255,255,255,0.28)" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#bg)" />
+  <rect x="37" y="20" width="54" height="88" rx="14" fill="url(#tile)" stroke="url(#rim)" stroke-width="2" />
+  <line x1="47" y1="64" x2="81" y2="64" stroke="rgba(255,255,255,0.28)" stroke-width="2" stroke-linecap="round" />
+  <circle cx="64" cy="42" r="5" fill="#F5F7FA" />
+  <circle cx="53" cy="80" r="4.5" fill="#F5F7FA" />
+  <circle cx="75" cy="80" r="4.5" fill="#F5F7FA" />
+  <circle cx="64" cy="91" r="4.5" fill="#7DB8FF" />
+</svg>
