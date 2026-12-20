@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X } from 'lucide-react';
+import { Check, Link2, RefreshCw, X } from 'lucide-react';
+import type { SyncStatus } from '../lib/persistence';
 import type { GameMode, GameSettings } from '../types/domino';
 
 const TARGET_PRESETS: Array<{ label: string; value: number | null }> = [
@@ -17,9 +18,12 @@ interface SettingsSheetProps {
   open: boolean;
   settings: GameSettings;
   hasSeriesData: boolean;
+  roomId: string;
+  syncStatus: SyncStatus;
   onClose: () => void;
   onRequestModeChange: (mode: GameMode, playerCount?: 2 | 3 | 4) => void;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
+  onNewRoom: () => void;
   onResetSeries: () => void;
 }
 
@@ -27,12 +31,49 @@ export function SettingsSheet({
   open,
   settings,
   hasSeriesData,
+  roomId,
+  syncStatus,
   onClose,
   onRequestModeChange,
   onUpdateSettings,
+  onNewRoom,
   onResetSeries,
 }: SettingsSheetProps) {
   const [customTarget, setCustomTarget] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopyLink = async () => {
+    try {
+      const shareUrl = new URL(window.location.href);
+      shareUrl.searchParams.set('m', roomId);
+      await navigator.clipboard.writeText(shareUrl.toString());
+      setCopied(true);
+    } catch {
+      // Fallback ignored if clipboard blocked
+    }
+  };
+
+  const syncLabel =
+    syncStatus === 'synced'
+      ? 'Sincronizado · 7 días'
+      : syncStatus === 'saving'
+        ? 'Guardando…'
+        : syncStatus === 'offline'
+          ? 'Solo en este dispositivo'
+          : 'Auto-respaldo activo';
+
+  const syncDotColor =
+    syncStatus === 'synced'
+      ? 'var(--accent-jade)'
+      : syncStatus === 'saving'
+        ? 'var(--accent-champagne)'
+        : 'var(--text-tertiary)';
 
   const isPreset = TARGET_PRESETS.some(
     (p) => p.value === settings.targetScore,
@@ -348,6 +389,55 @@ export function SettingsSheet({
                   }}
                 />
               </button>
+            </div>
+
+            {/* Room Backup (Local-First + Cloudflare KV TTL) */}
+            <div className="space-y-2.5 pt-3 border-t border-[var(--glass-divider)]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[12px] font-medium text-[var(--text-tertiary)] uppercase tracking-[0.06em]">
+                  Respaldo de mesa
+                </span>
+                <span className="text-[12px] font-mono tracking-[0.08em] text-[var(--text-secondary)]">
+                  {roomId.toUpperCase()}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: syncDotColor }}
+                  aria-hidden="true"
+                />
+                <span>{syncLabel}</span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLink()}
+                  className="glass-pill h-10 px-3 rounded-full inline-flex items-center justify-center gap-2 text-[13px] font-medium"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                      <span>Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                      <span>Copiar enlace</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onNewRoom}
+                  className="glass-pill h-10 px-3 rounded-full inline-flex items-center justify-center gap-2 text-[13px] font-medium"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <span>Nueva mesa</span>
+                </button>
+              </div>
             </div>
 
             {/* Reset series */}

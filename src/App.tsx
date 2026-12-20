@@ -15,10 +15,12 @@ import type { BonusType, GameMode } from './types/domino';
 type PendingConfirm =
   | { kind: 'reset-match' }
   | { kind: 'reset-series' }
+  | { kind: 'new-room' }
   | { kind: 'mode-change'; mode: GameMode; playerCount?: 2 | 3 | 4 };
 
 export function App() {
-  const { state, dispatch } = useDominoStore();
+  const { state, dispatch, roomId, syncStatus, createFreshRoom } =
+    useDominoStore();
   useWakeLock(state.settings.keepAwake);
 
   const [entryOpen, setEntryOpen] = useState(false);
@@ -96,6 +98,9 @@ export function App() {
       dispatch({ type: 'START_NEW_MATCH' });
     } else if (pendingConfirm.kind === 'reset-series') {
       dispatch({ type: 'RESET_SERIES' });
+    } else if (pendingConfirm.kind === 'new-room') {
+      createFreshRoom();
+      setSettingsOpen(false);
     } else if (pendingConfirm.kind === 'mode-change') {
       dispatch({
         type: 'SET_MODE',
@@ -196,11 +201,21 @@ export function App() {
         open={settingsOpen}
         settings={state.settings}
         hasSeriesData={hasSeriesData}
+        roomId={roomId}
+        syncStatus={syncStatus}
         onClose={() => setSettingsOpen(false)}
         onRequestModeChange={handleRequestModeChange}
         onUpdateSettings={(patch) =>
           dispatch({ type: 'UPDATE_SETTINGS', patch })
         }
+        onNewRoom={() => {
+          if (state.rounds.length > 0 || hasSeriesData) {
+            setPendingConfirm({ kind: 'new-room' });
+          } else {
+            createFreshRoom();
+            setSettingsOpen(false);
+          }
+        }}
         onResetSeries={() => setPendingConfirm({ kind: 'reset-series' })}
       />
 
@@ -220,23 +235,29 @@ export function App() {
         title={
           pendingConfirm?.kind === 'reset-series'
             ? 'Reiniciar serie'
-            : pendingConfirm?.kind === 'mode-change'
-              ? 'Cambiar modalidad'
-              : 'Nueva partida'
+            : pendingConfirm?.kind === 'new-room'
+              ? 'Nueva mesa'
+              : pendingConfirm?.kind === 'mode-change'
+                ? 'Cambiar modalidad'
+                : 'Nueva partida'
         }
         description={
           pendingConfirm?.kind === 'reset-series'
             ? 'Se borrarán las victorias acumuladas y el historial de partidas completadas.'
-            : pendingConfirm?.kind === 'mode-change'
-              ? 'Cambiar de modalidad reiniciará los puntos de la partida actual.'
-              : 'Se reiniciarán los puntos de la partida actual. Las victorias de la serie se conservan.'
+            : pendingConfirm?.kind === 'new-room'
+              ? 'Se generará un código nuevo y un enlace limpio para otra partida.'
+              : pendingConfirm?.kind === 'mode-change'
+                ? 'Cambiar de modalidad reiniciará los puntos de la partida actual.'
+                : 'Se reiniciarán los puntos de la partida actual. Las victorias de la serie se conservan.'
         }
         confirmLabel={
           pendingConfirm?.kind === 'reset-series'
             ? 'Reiniciar'
-            : pendingConfirm?.kind === 'mode-change'
-              ? 'Cambiar'
-              : 'Reiniciar'
+            : pendingConfirm?.kind === 'new-room'
+              ? 'Crear mesa'
+              : pendingConfirm?.kind === 'mode-change'
+                ? 'Cambiar'
+                : 'Reiniciar'
         }
         destructive={pendingConfirm?.kind === 'reset-series'}
         onConfirm={handleConfirmAction}

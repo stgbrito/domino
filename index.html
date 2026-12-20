@@ -30,7 +30,8 @@
           var theme = 'dark';
           if (raw) {
             var parsed = JSON.parse(raw);
-            if (parsed && parsed.settings && parsed.settings.theme === 'light') {
+            var settings = parsed && parsed.state && parsed.state.settings ? parsed.state.settings : (parsed && parsed.settings ? parsed.settings : null);
+            if (settings && settings.theme === 'light') {
               theme = 'light';
             }
           }

@@ -1,4 +1,19 @@
-import { useEffect, useReducer } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  chooseNewerEnvelope,
+  fetchRemoteEnvelope,
+  generateRoomId,
+  hasMeaningfulData,
+  idbReadEnvelope,
+  idbWriteEnvelope,
+  pushRemoteEnvelope,
+  readLocalEnvelopeSync,
+  resolveInitialRoomId,
+  syncRoomUrl,
+  writeLocalEnvelopeSync,
+  type StoredSessionEnvelope,
+  type SyncStatus,
+} from '../lib/persistence';
 import {
   createParticipants,
   reconcileVictoryState,
@@ -12,6 +27,8 @@ import type {
 } from '../types/domino';
 
 export const STORAGE_KEY = 'domino-apunto-v1';
+
+const SYNC_DEBOUNCE_MS = 350;
 
 export function createInitialState(): DominoState {
   const settings: GameSettings = {
@@ -40,63 +57,21 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function loadState(): DominoState {
-  const fallback = createInitialState();
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<DominoState>;
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      !parsed.settings ||
-      !Array.isArray(parsed.participants) ||
-      parsed.participants.length < 2
-    ) {
-      return fallback;
-    }
-
-    const mode: GameMode =
-      parsed.settings.mode === 'individual' ? 'individual' : 'pairs';
-    const playerCount =
-      parsed.settings.playerCount === 3 || parsed.settings.playerCount === 4
-        ? parsed.settings.playerCount
-        : 2;
-    const theme: ThemeMode =
-      parsed.settings.theme === 'light' ? 'light' : 'dark';
-    const targetScore =
-      parsed.settings.targetScore === null ||
-      (typeof parsed.settings.targetScore === 'number' &&
-        parsed.settings.targetScore > 0)
-        ? parsed.settings.targetScore
-        : 200;
-
-    return {
-      settings: {
-        mode,
-        playerCount,
-        targetScore,
-        bonusesEnabled: Boolean(parsed.settings.bonusesEnabled ?? true),
-        bonusPoints:
-          typeof parsed.settings.bonusPoints === 'number' &&
-          parsed.settings.bonusPoints > 0
-            ? parsed.settings.bonusPoints
-            : 30,
-        keepAwake: Boolean(parsed.settings.keepAwake ?? false),
-        theme,
-      },
-      participants: parsed.participants,
-      rounds: Array.isArray(parsed.rounds) ? parsed.rounds : [],
-      matchHistory: Array.isArray(parsed.matchHistory)
-        ? parsed.matchHistory
-        : [],
-      activeMatchId:
-        typeof parsed.activeMatchId === 'string' ? parsed.activeMatchId : null,
-      victoryDismissed: Boolean(parsed.victoryDismissed ?? false),
-    };
-  } catch {
-    return fallback;
+function loadInitialEnvelope(): StoredSessionEnvelope {
+  const { roomId, fromUrl } = resolveInitialRoomId();
+  const local = readLocalEnvelopeSync(roomId, !fromUrl);
+  if (local) {
+    writeLocalEnvelopeSync(local);
+    return local;
   }
+
+  return {
+    version: 1,
+    roomId,
+    updatedAt: 0,
+    revision: 0,
+    state: createInitialState(),
+  };
 }
 
 export type DominoAction =
@@ -293,15 +268,269 @@ export function dominoReducer(
 }
 
 export function useDominoStore() {
-  const [state, dispatch] = useReducer(dominoReducer, undefined, loadState);
+  const [envelope, setEnvelope] = useState<StoredSessionEnvelope>(
+    loadInitialEnvelope,
+  );
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors
+  const envelopeRef = useRef<StoredSessionEnvelope>(envelope);
+  envelopeRef.current = envelope;
+
+  const dirtyRef = useRef(false);
+  const debounceTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  const clearDebounce = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
     }
-  }, [state]);
+  }, []);
 
-  return { state, dispatch };
+  const pushNow = useCallback(
+    async (
+      target: StoredSessionEnvelope,
+      opts?: { keepalive?: boolean },
+    ) => {
+      if (target.revision === 0 && !hasMeaningfulData(target.state)) {
+        return;
+      }
+      if (mountedRef.current) {
+        setSyncStatus('saving');
+      }
+      try {
+        const res = await pushRemoteEnvelope(target, opts);
+        if (!mountedRef.current) return;
+
+        if (res.stale && res.data) {
+          const reconciled = chooseNewerEnvelope(
+            envelopeRef.current,
+            res.data,
+          );
+          if (reconciled.source === 'remote' && reconciled.winner) {
+            envelopeRef.current = reconciled.winner;
+            writeLocalEnvelopeSync(reconciled.winner);
+            void idbWriteEnvelope(reconciled.winner);
+            setEnvelope(reconciled.winner);
+          }
+          dirtyRef.current = false;
+          setSyncStatus('synced');
+          return;
+        }
+
+        if (
+          envelopeRef.current.roomId === target.roomId &&
+          envelopeRef.current.revision === target.revision
+        ) {
+          dirtyRef.current = false;
+        }
+        setSyncStatus(res.ok ? 'synced' : 'offline');
+      } catch {
+        if (mountedRef.current) {
+          setSyncStatus('offline');
+        }
+      }
+    },
+    [],
+  );
+
+  const schedulePush = useCallback(
+    (target: StoredSessionEnvelope) => {
+      clearDebounce();
+      dirtyRef.current = true;
+      setSyncStatus('saving');
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void pushNow(target);
+      }, SYNC_DEBOUNCE_MS);
+    },
+    [clearDebounce, pushNow],
+  );
+
+  const dispatch = useCallback(
+    (action: DominoAction) => {
+      const current = envelopeRef.current;
+      const nextState = dominoReducer(current.state, action);
+      if (nextState === current.state) return;
+
+      const nextEnvelope: StoredSessionEnvelope = {
+        version: 1,
+        roomId: current.roomId,
+        updatedAt: Date.now(),
+        revision: current.revision + 1,
+        state: nextState,
+      };
+
+      // 1. Synchronous localStorage write on the exact interaction tick
+      envelopeRef.current = nextEnvelope;
+      writeLocalEnvelopeSync(nextEnvelope);
+
+      // 2. React state update
+      setEnvelope(nextEnvelope);
+
+      // 3. Asynchronous IndexedDB mirror
+      void idbWriteEnvelope(nextEnvelope);
+
+      // 4. Debounced Cloudflare KV backup
+      schedulePush(nextEnvelope);
+    },
+    [schedulePush],
+  );
+
+  const createFreshRoom = useCallback(() => {
+    clearDebounce();
+    dirtyRef.current = false;
+
+    const current = envelopeRef.current;
+    const freshRoomId = generateRoomId();
+    const freshState: DominoState = {
+      ...createInitialState(),
+      settings: {
+        ...current.state.settings,
+      },
+      participants: createParticipants(
+        current.state.settings.mode,
+        current.state.settings.playerCount,
+      ),
+    };
+
+    const freshEnvelope: StoredSessionEnvelope = {
+      version: 1,
+      roomId: freshRoomId,
+      updatedAt: 0,
+      revision: 0,
+      state: freshState,
+    };
+
+    syncRoomUrl(freshRoomId);
+    envelopeRef.current = freshEnvelope;
+    writeLocalEnvelopeSync(freshEnvelope);
+    void idbWriteEnvelope(freshEnvelope);
+    setEnvelope(freshEnvelope);
+    setSyncStatus('idle');
+  }, [clearDebounce]);
+
+  // Initial IndexedDB + Cloudflare KV hydration and reconciliation
+  useEffect(() => {
+    mountedRef.current = true;
+    const activeRoomId = envelopeRef.current.roomId;
+    const controller = new AbortController();
+
+    const hydrate = async () => {
+      const [idbEnv, remoteResult] = await Promise.all([
+        idbReadEnvelope(activeRoomId),
+        fetchRemoteEnvelope(activeRoomId, controller.signal)
+          .then((data) => ({ ok: true as const, data }))
+          .catch(() => ({ ok: false as const, data: null })),
+      ]);
+
+      if (
+        !mountedRef.current ||
+        envelopeRef.current.roomId !== activeRoomId
+      ) {
+        return;
+      }
+
+      // First reconcile localStorage vs IndexedDB backup
+      const localBest = chooseNewerEnvelope(
+        envelopeRef.current,
+        idbEnv,
+      ).winner;
+
+      if (!remoteResult.ok) {
+        if (localBest && localBest !== envelopeRef.current) {
+          envelopeRef.current = localBest;
+          writeLocalEnvelopeSync(localBest);
+          setEnvelope(localBest);
+        }
+        if (
+          localBest &&
+          (localBest.revision > 0 || hasMeaningfulData(localBest.state))
+        ) {
+          dirtyRef.current = true;
+        }
+        setSyncStatus('offline');
+        return;
+      }
+
+      const decision = chooseNewerEnvelope(localBest, remoteResult.data);
+
+      if (decision.source === 'remote' && decision.winner) {
+        envelopeRef.current = decision.winner;
+        writeLocalEnvelopeSync(decision.winner);
+        void idbWriteEnvelope(decision.winner);
+        setEnvelope(decision.winner);
+        dirtyRef.current = false;
+        setSyncStatus('synced');
+      } else if (decision.shouldPushLocal && decision.winner) {
+        envelopeRef.current = decision.winner;
+        writeLocalEnvelopeSync(decision.winner);
+        void idbWriteEnvelope(decision.winner);
+        if (decision.winner !== envelope) {
+          setEnvelope(decision.winner);
+        }
+        await pushNow(decision.winner);
+      } else if (remoteResult.data) {
+        dirtyRef.current = false;
+        setSyncStatus('synced');
+      } else {
+        setSyncStatus('idle');
+      }
+    };
+
+    void hydrate();
+
+    return () => {
+      mountedRef.current = false;
+      controller.abort();
+    };
+    // Run only once on mount for the resolved room
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Flush immediately on tab close / backgrounding and retry when back online
+  useEffect(() => {
+    const flushOnExit = () => {
+      const current = envelopeRef.current;
+      writeLocalEnvelopeSync(current);
+      if (
+        dirtyRef.current &&
+        (current.revision > 0 || hasMeaningfulData(current.state))
+      ) {
+        clearDebounce();
+        void pushRemoteEnvelope(current, { keepalive: true }).catch(() => {});
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushOnExit();
+      }
+    };
+
+    const handleOnline = () => {
+      if (dirtyRef.current) {
+        void pushNow(envelopeRef.current);
+      }
+    };
+
+    window.addEventListener('pagehide', flushOnExit);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      clearDebounce();
+      window.removeEventListener('pagehide', flushOnExit);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [clearDebounce, pushNow]);
+
+  return {
+    state: envelope.state,
+    dispatch,
+    roomId: envelope.roomId,
+    syncStatus,
+    createFreshRoom,
+  };
 }
