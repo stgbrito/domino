@@ -263,6 +263,7 @@ export function App() {
       <VictoryModal
         match={activeCompletedMatch}
         open={Boolean(activeCompletedMatch && !state.victoryDismissed)}
+        theme={state.settings.theme}
         onNewMatch={() => dispatch({ type: 'START_NEW_MATCH' })}
         onViewHistory={() => {
           dispatch({ type: 'DISMISS_VICTORY' });
