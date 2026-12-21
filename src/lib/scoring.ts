@@ -11,7 +11,6 @@ import type {
 export const BONUS_LABELS: Record<BonusType, string> = {
   pase: 'Pase',
   capicua: 'Capicúa',
-  chuchazo: 'Chuchazo',
 };
 
 export const ACCENT_CSS_VAR: Record<AccentKey, string> = {

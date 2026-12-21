@@ -1,7 +1,7 @@
 export type GameMode = 'pairs' | 'individual';
 export type ThemeMode = 'dark' | 'light';
 export type AccentKey = 'sapphire' | 'champagne' | 'jade' | 'rose';
-export type BonusType = 'pase' | 'capicua' | 'chuchazo';
+export type BonusType = 'pase' | 'capicua';
 
 export interface Participant {
   id: string;

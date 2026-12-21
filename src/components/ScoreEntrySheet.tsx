@@ -4,7 +4,7 @@ import { Delete, X } from 'lucide-react';
 import { ACCENT_CSS_VAR, BONUS_LABELS } from '../lib/scoring';
 import type { BonusType, Participant } from '../types/domino';
 
-const BONUS_OPTIONS: BonusType[] = ['pase', 'capicua', 'chuchazo'];
+const BONUS_OPTIONS: BonusType[] = ['pase', 'capicua'];
 const NUMPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'BACK'];
 
 interface ScoreEntrySheetProps {
@@ -201,7 +201,7 @@ export function ScoreEntrySheet({
 
             {/* Optional quick bonuses */}
             {bonusesEnabled && (
-              <div className="grid grid-cols-3 gap-2 mb-4">
+              <div className="grid grid-cols-2 gap-2 mb-4">
                 {BONUS_OPTIONS.map((type) => {
                   const active = bonus === type;
                   return (

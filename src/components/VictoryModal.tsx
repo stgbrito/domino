@@ -173,7 +173,7 @@ export function VictoryModal({
                     borderColor: `color-mix(in srgb, ${accent} 45%, transparent)`,
                   }}
                 >
-                  Zapato
+                  Lisa
                 </span>
               )}
             </motion.div>

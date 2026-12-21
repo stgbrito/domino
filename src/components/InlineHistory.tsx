@@ -145,7 +145,7 @@ export function InlineHistory({
                       <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                         {participant.name}
                       </span>
-                      {round.bonus && (
+                      {round.bonus && BONUS_LABELS[round.bonus] && (
                         <span className="text-[11px] font-medium px-2 py-0.5 rounded-full border border-[var(--glass-border)] text-[var(--text-secondary)] shrink-0">
                           {BONUS_LABELS[round.bonus]}
                         </span>
@@ -230,7 +230,7 @@ export function InlineHistory({
                   </span>
                   {match.isZapato && (
                     <span className="text-[11px] font-medium px-2 py-0.5 rounded-full border border-[var(--glass-border)] text-[var(--text-secondary)]">
-                      Zapato
+                      Lisa
                     </span>
                   )}
                 </div>
