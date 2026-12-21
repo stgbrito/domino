@@ -64,7 +64,7 @@ export function InlineHistory({
     return (
       <section
         ref={sectionRef}
-        className="w-full max-w-2xl mx-auto mt-5 sm:mt-7 text-center"
+        className="w-full max-w-2xl mx-auto mt-14 sm:mt-10 text-center"
         aria-label="Historial"
       >
         <p className="py-2 text-[12px] font-medium tracking-[0.01em] text-[var(--text-tertiary)]">
@@ -80,7 +80,7 @@ export function InlineHistory({
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      className="glass-card w-full max-w-2xl mx-auto mt-5 sm:mt-7 rounded-[24px] overflow-hidden"
+      className="glass-card w-full max-w-2xl mx-auto mt-14 sm:mt-10 rounded-[24px] overflow-hidden"
       aria-label="Historial"
     >
       {/* Minimal underline tab header */}

@@ -169,7 +169,7 @@ export function App() {
         onManageTables={() => setTablesOpen(true)}
       />
 
-      <main className="flex-1 w-full max-w-2xl mx-auto flex flex-col justify-start sm:justify-center pt-5 sm:pt-8">
+      <main className="flex-1 w-full max-w-2xl mx-auto flex flex-col justify-start sm:justify-center pt-7 sm:pt-8">
         <div
           className={`grid gap-3.5 sm:gap-5 ${
             state.participants.length === 3

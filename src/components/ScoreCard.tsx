@@ -98,18 +98,18 @@ export function ScoreCard({
     <motion.div
       layout
       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-      className={`glass-card relative flex flex-col justify-between rounded-[28px] select-none ${
+      className={`glass-card relative flex flex-col justify-between rounded-[28px] overflow-hidden select-none ${
         compact
-          ? 'min-h-[192px] sm:min-h-[218px]'
-          : 'min-h-[248px] sm:min-h-[292px]'
+          ? 'min-h-[208px] sm:min-h-[234px]'
+          : 'min-h-[296px] sm:min-h-[328px]'
       }`}
     >
       {/* Upper body: header + tappable hero score + progress filament */}
       <div
         className={`flex-1 flex flex-col justify-between ${
           compact
-            ? 'px-4 pt-4 pb-3 sm:px-5 sm:pt-5 sm:pb-4'
-            : 'px-4 pt-4 pb-3.5 sm:px-6 sm:pt-6 sm:pb-4'
+            ? 'px-3.5 pt-3.5 pb-3 sm:px-5 sm:pt-5 sm:pb-4'
+            : 'px-3.5 pt-4 pb-3.5 sm:px-6 sm:pt-6 sm:pb-5'
         }`}
       >
         {/* Top row: subtle dot + inline editable name + series wins */}
@@ -175,14 +175,16 @@ export function ScoreCard({
               onAddPoints();
             }}
             aria-label={`Anotar puntos para ${participant.name}, puntaje actual ${score}`}
-            className="relative flex-1 w-full flex items-center justify-center py-3 sm:py-4 rounded-2xl cursor-pointer active:scale-[0.98] transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--glass-border-strong)]"
+            className={`relative flex-1 w-full flex items-center justify-center ${
+              compact ? 'py-2.5 sm:py-3.5' : 'py-5 sm:py-6'
+            } rounded-2xl cursor-pointer active:scale-[0.98] transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--glass-border-strong)]`}
           >
             <AnimatedScore
               value={score}
-              className={`font-light tracking-[-0.055em] leading-none text-[var(--text-primary)] ${
+              className={`font-light tracking-[-0.06em] leading-none text-[var(--text-primary)] ${
                 compact
-                  ? 'text-[clamp(2.85rem,10vw,4.25rem)]'
-                  : 'text-[clamp(3.75rem,14vw,6rem)]'
+                  ? 'text-[clamp(3.35rem,15vw,4.85rem)]'
+                  : 'text-[clamp(4.5rem,20.5vw,6.75rem)]'
               }`}
             />
           </button>
@@ -192,10 +194,10 @@ export function ScoreCard({
               <motion.span
                 key={paseFeedback.id}
                 initial={{ opacity: 0, y: 6, scale: 0.9 }}
-                animate={{ opacity: 1, y: -14, scale: 1 }}
-                exit={{ opacity: 0, y: -24, scale: 0.95 }}
+                animate={{ opacity: 1, y: -10, scale: 1 }}
+                exit={{ opacity: 0, y: -18, scale: 0.95 }}
                 transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-                className="pointer-events-none absolute top-0.5 right-1 text-[13px] font-semibold tabular-nums"
+                className="pointer-events-none absolute top-1 right-1 text-[13px] font-semibold tabular-nums"
                 style={{ color: accent }}
                 aria-hidden="true"
               >
@@ -206,7 +208,7 @@ export function ScoreCard({
         </div>
 
         {/* Subtle hairline progress filament */}
-        <div className="space-y-2.5">
+        <div className="space-y-1.5">
           {targetScore !== null ? (
             <>
               <div
@@ -225,7 +227,7 @@ export function ScoreCard({
                   }}
                 />
               </div>
-              <div className="flex items-center justify-between text-[12px] font-medium tabular-nums text-[var(--text-tertiary)]">
+              <div className="flex items-center justify-between text-[11.5px] sm:text-[12px] font-medium tabular-nums text-[var(--text-tertiary)]">
                 <span>
                   {remaining === 0 ? 'Meta alcanzada' : `Faltan ${remaining}`}
                 </span>
@@ -237,10 +239,10 @@ export function ScoreCard({
         </div>
       </div>
 
-      {/* Integrated aligned action footer */}
-      <div className="score-card-actions border-t border-[var(--glass-divider)] p-2 sm:p-2.5">
+      {/* Integrated borderless hairline action footer */}
+      <div className="score-card-actions border-t border-[var(--glass-divider)]">
         <div
-          className={`grid gap-1.5 sm:gap-2 ${
+          className={`grid divide-x divide-[var(--glass-divider)] ${
             bonusesEnabled ? 'grid-cols-2' : 'grid-cols-1'
           }`}
         >
@@ -248,12 +250,24 @@ export function ScoreCard({
             type="button"
             onClick={onAddPoints}
             aria-label={`Anotar puntos para ${participant.name}`}
-            className={`glass-card-action ${
-              compact ? 'h-[42px] sm:h-[44px]' : 'h-[46px]'
-            } px-2.5 rounded-[20px] sm:rounded-[18px] inline-flex items-center justify-center gap-1 sm:gap-1.5 text-[12.5px] sm:text-[13.5px] font-medium tracking-[-0.01em] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--glass-border-strong)]`}
+            title={`Anotar puntos para ${participant.name}`}
+            className={`glass-footer-action group ${
+              compact ? 'h-[44px] sm:h-[46px]' : 'h-[48px] sm:h-[52px]'
+            } inline-flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--glass-border-strong)]`}
           >
-            <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} />
-            <span>Anotar</span>
+            <span className="inline-flex items-center justify-center gap-1.5 transition-transform duration-150 group-active:scale-[0.92]">
+              <Plus
+                className="w-[17px] h-[17px] shrink-0 opacity-90"
+                strokeWidth={1.9}
+              />
+              <span
+                className={`${
+                  bonusesEnabled ? 'footer-action-hint ' : ''
+                }text-[13.5px] font-medium tracking-[-0.01em]`}
+              >
+                Anotar
+              </span>
+            </span>
           </button>
 
           {bonusesEnabled && (
@@ -261,15 +275,18 @@ export function ScoreCard({
               type="button"
               onClick={handleQuickPase}
               aria-label={`Sumar ${bonusPoints} puntos de pase para ${participant.name}`}
-              className={`glass-card-action pase-btn ${
-                compact ? 'h-[42px] sm:h-[44px]' : 'h-[46px]'
-              } px-2 rounded-[20px] sm:rounded-[18px] inline-flex items-center justify-center tracking-[-0.01em] whitespace-nowrap tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--glass-border-strong)]`}
+              title={`Pase +${bonusPoints}`}
+              className={`glass-footer-action group ${
+                compact ? 'h-[44px] sm:h-[46px]' : 'h-[48px] sm:h-[52px]'
+              } inline-flex items-center justify-center tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--glass-border-strong)]`}
             >
-              <span className="text-[13px] sm:text-[13.5px] font-medium leading-none">
-                +{bonusPoints}
-              </span>
-              <span className="pase-btn-label font-medium text-[var(--text-secondary)]">
-                Pase
+              <span className="inline-flex items-baseline justify-center gap-1.5 transition-transform duration-150 group-active:scale-[0.92]">
+                <span className="text-[14.5px] sm:text-[15px] font-medium tracking-[-0.01em]">
+                  +{bonusPoints}
+                </span>
+                <span className="footer-action-hint text-[12.5px] font-medium text-[var(--text-tertiary)]">
+                  Pase
+                </span>
               </span>
             </button>
           )}
