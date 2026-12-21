@@ -148,6 +148,19 @@ export function getRemainingPoints(
   return Math.max(0, targetScore - score);
 }
 
+export function formatTableSummary(
+  participants: Participant[],
+  scores: Record<string, number>,
+  hasRounds: boolean,
+): string {
+  const allZero = participants.every((p) => (scores[p.id] ?? 0) === 0);
+  if (!hasRounds && allZero) return '';
+  if (participants.length === 2) {
+    return `${scores[participants[0].id] ?? 0}–${scores[participants[1].id] ?? 0}`;
+  }
+  return participants.map((p) => scores[p.id] ?? 0).join('·');
+}
+
 function buildMatchSnapshot(
   matchId: string,
   state: DominoState,

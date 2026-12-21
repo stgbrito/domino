@@ -75,8 +75,8 @@ export function ScoreCard({
       }}
       className={`glass-card relative flex flex-col justify-between rounded-[28px] select-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/30 ${
         compact
-          ? 'min-h-[188px] sm:min-h-[218px] p-5 sm:p-6'
-          : 'min-h-[296px] sm:min-h-[348px] p-6 sm:p-8'
+          ? 'min-h-[168px] sm:min-h-[196px] p-4 sm:p-6'
+          : 'min-h-[232px] sm:min-h-[276px] p-5 sm:p-7'
       }`}
       aria-label={`Anotar puntos para ${participant.name}, puntaje actual ${score}`}
     >
@@ -144,8 +144,8 @@ export function ScoreCard({
           value={score}
           className={`font-light tracking-[-0.055em] leading-none text-[var(--text-primary)] ${
             compact
-              ? 'text-[clamp(3.25rem,11vw,4.75rem)]'
-              : 'text-[clamp(4.25rem,15vw,6.75rem)]'
+              ? 'text-[clamp(2.85rem,10vw,4.25rem)]'
+              : 'text-[clamp(3.75rem,14vw,6rem)]'
           }`}
         />
       </div>

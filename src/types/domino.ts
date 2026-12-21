@@ -55,3 +55,15 @@ export interface DominoState {
   activeMatchId: string | null;
   victoryDismissed: boolean;
 }
+
+export interface TableMeta {
+  roomId: string;
+  label: string;
+  createdAt: number;
+}
+
+export interface TableRegistry {
+  version: 1;
+  activeRoomId: string;
+  tables: TableMeta[];
+}

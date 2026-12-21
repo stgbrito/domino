@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   chooseNewerEnvelope,
   generateRoomId,
+  getNextTableLabel,
   isValidRoomId,
   parseSessionEnvelope,
+  parseTableRegistry,
+  reconcileRegistryWithUrl,
   TTL_SECONDS,
   type StoredSessionEnvelope,
 } from './persistence';
@@ -209,5 +212,77 @@ describe('Pages Function /api/match/[id]', () => {
       params: { id: 'abc123' },
     });
     expect(huge.status).toBe(413);
+  });
+});
+
+describe('multi-table registry helpers', () => {
+  it('generates sequential table labels and reuses deleted gaps', () => {
+    expect(getNextTableLabel([])).toBe('Mesa 1');
+    expect(
+      getNextTableLabel([
+        { roomId: 'aaa111', label: 'Mesa 1', createdAt: 1 },
+        { roomId: 'bbb222', label: 'Mesa 3', createdAt: 2 },
+      ]),
+    ).toBe('Mesa 2');
+    expect(
+      getNextTableLabel([
+        { roomId: 'aaa111', label: 'Mesa 1', createdAt: 1 },
+        { roomId: 'bbb222', label: 'Mesa 2', createdAt: 2 },
+      ]),
+    ).toBe('Mesa 3');
+  });
+
+  it('parses valid registries, deduplicates IDs, and repairs activeRoomId', () => {
+    expect(parseTableRegistry(null)).toBeNull();
+    expect(parseTableRegistry({ version: 1, tables: [] })).toBeNull();
+
+    const parsed = parseTableRegistry({
+      version: 1,
+      activeRoomId: 'missing',
+      tables: [
+        { roomId: 'aaa111', label: 'Mesa 1', createdAt: 10 },
+        { roomId: 'aaa111', label: 'Dup', createdAt: 11 },
+        { roomId: 'bbb222', label: 'Patio', createdAt: 12 },
+      ],
+    });
+    expect(parsed).toEqual({
+      version: 1,
+      activeRoomId: 'aaa111',
+      tables: [
+        { roomId: 'aaa111', label: 'Mesa 1', createdAt: 10 },
+        { roomId: 'bbb222', label: 'Patio', createdAt: 12 },
+      ],
+    });
+  });
+
+  it('reconciles URL room IDs without overwriting existing tables', () => {
+    const initial = reconcileRegistryWithUrl(null, null, 'aaa111', 100);
+    expect(initial.registry.activeRoomId).toBe('aaa111');
+    expect(initial.registry.tables).toHaveLength(1);
+    expect(initial.addedFromUrl).toBe(false);
+
+    // Existing room in URL -> activates it without duplicating
+    const switchExisting = reconcileRegistryWithUrl(
+      initial.registry,
+      'aaa111',
+      'zzz999',
+      200,
+    );
+    expect(switchExisting.registry.tables).toHaveLength(1);
+    expect(switchExisting.addedFromUrl).toBe(false);
+
+    // External shared room in URL -> appends as Mesa 2 and activates it
+    const appended = reconcileRegistryWithUrl(
+      initial.registry,
+      'bbb222',
+      'zzz999',
+      300,
+    );
+    expect(appended.registry.tables.map((t) => [t.roomId, t.label])).toEqual([
+      ['aaa111', 'Mesa 1'],
+      ['bbb222', 'Mesa 2'],
+    ]);
+    expect(appended.registry.activeRoomId).toBe('bbb222');
+    expect(appended.addedFromUrl).toBe(true);
   });
 });

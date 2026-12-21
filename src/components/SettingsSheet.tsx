@@ -18,12 +18,14 @@ interface SettingsSheetProps {
   open: boolean;
   settings: GameSettings;
   hasSeriesData: boolean;
+  tableLabel: string;
   roomId: string;
+  canAddTable: boolean;
   syncStatus: SyncStatus;
   onClose: () => void;
   onRequestModeChange: (mode: GameMode, playerCount?: 2 | 3 | 4) => void;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
-  onNewRoom: () => void;
+  onAddTable: () => void;
   onResetSeries: () => void;
 }
 
@@ -31,12 +33,14 @@ export function SettingsSheet({
   open,
   settings,
   hasSeriesData,
+  tableLabel,
   roomId,
+  canAddTable,
   syncStatus,
   onClose,
   onRequestModeChange,
   onUpdateSettings,
-  onNewRoom,
+  onAddTable,
   onResetSeries,
 }: SettingsSheetProps) {
   const [customTarget, setCustomTarget] = useState('');
@@ -398,7 +402,7 @@ export function SettingsSheet({
                   Respaldo de mesa
                 </span>
                 <span className="text-[12px] font-mono tracking-[0.08em] text-[var(--text-secondary)]">
-                  {roomId.toUpperCase()}
+                  {tableLabel.toUpperCase()} · {roomId.toUpperCase()}
                 </span>
               </div>
 
@@ -431,11 +435,15 @@ export function SettingsSheet({
                 </button>
                 <button
                   type="button"
-                  onClick={onNewRoom}
-                  className="glass-pill h-10 px-3 rounded-full inline-flex items-center justify-center gap-2 text-[13px] font-medium"
+                  disabled={!canAddTable}
+                  onClick={() => {
+                    onAddTable();
+                    onClose();
+                  }}
+                  className="glass-pill h-10 px-3 rounded-full inline-flex items-center justify-center gap-2 text-[13px] font-medium disabled:opacity-35"
                 >
                   <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.85} />
-                  <span>Nueva mesa</span>
+                  <span>Agregar mesa</span>
                 </button>
               </div>
             </div>

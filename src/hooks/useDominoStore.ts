@@ -1,21 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   chooseNewerEnvelope,
+  deleteLocalRoomSync,
   fetchRemoteEnvelope,
   generateRoomId,
+  getNextTableLabel,
   hasMeaningfulData,
+  idbDeleteEnvelope,
   idbReadEnvelope,
+  idbReadRegistry,
   idbWriteEnvelope,
+  idbWriteRegistry,
+  MAX_TABLES,
   pushRemoteEnvelope,
   readLocalEnvelopeSync,
-  resolveInitialRoomId,
+  resolveInitialTableRegistry,
   syncRoomUrl,
   writeLocalEnvelopeSync,
+  writeTableRegistrySync,
   type StoredSessionEnvelope,
   type SyncStatus,
 } from '../lib/persistence';
 import {
+  computeScores,
   createParticipants,
+  formatTableSummary,
   reconcileVictoryState,
 } from '../lib/scoring';
 import type {
@@ -23,6 +32,8 @@ import type {
   DominoState,
   GameMode,
   GameSettings,
+  TableMeta,
+  TableRegistry,
   ThemeMode,
 } from '../types/domino';
 
@@ -57,21 +68,52 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function loadInitialEnvelope(): StoredSessionEnvelope {
-  const { roomId, fromUrl } = resolveInitialRoomId();
-  const local = readLocalEnvelopeSync(roomId, !fromUrl);
-  if (local) {
-    writeLocalEnvelopeSync(local);
-    return local;
-  }
-
+function makeEmptyEnvelope(
+  roomId: string,
+  shared?: { theme?: ThemeMode; keepAwake?: boolean },
+): StoredSessionEnvelope {
+  const base = createInitialState();
   return {
     version: 1,
     roomId,
     updatedAt: 0,
     revision: 0,
-    state: createInitialState(),
+    state: {
+      ...base,
+      settings: {
+        ...base.settings,
+        ...(shared?.theme ? { theme: shared.theme } : {}),
+        ...(typeof shared?.keepAwake === 'boolean'
+          ? { keepAwake: shared.keepAwake }
+          : {}),
+      },
+    },
   };
+}
+
+interface InitialBootData {
+  registry: TableRegistry;
+  envelopesByRoom: Record<string, StoredSessionEnvelope>;
+}
+
+function loadInitialBootData(): InitialBootData {
+  const { registry, addedFromUrl } = resolveInitialTableRegistry();
+  const envelopesByRoom: Record<string, StoredSessionEnvelope> = {};
+  const allowLegacyMigration = !addedFromUrl && registry.tables.length === 1;
+
+  for (const table of registry.tables) {
+    const canMigrate =
+      allowLegacyMigration && table.roomId === registry.activeRoomId;
+    const local = readLocalEnvelopeSync(table.roomId, canMigrate);
+    envelopesByRoom[table.roomId] = local ?? makeEmptyEnvelope(table.roomId);
+  }
+
+  const activeEnv = envelopesByRoom[registry.activeRoomId];
+  if (activeEnv) {
+    writeLocalEnvelopeSync(activeEnv);
+  }
+
+  return { registry, envelopesByRoom };
 }
 
 export type DominoAction =
@@ -267,270 +309,594 @@ export function dominoReducer(
   }
 }
 
+export interface TableSummary {
+  table: TableMeta;
+  state: DominoState;
+  scores: Record<string, number>;
+  summary: string;
+  handsCount: number;
+  hasSeriesData: boolean;
+}
+
 export function useDominoStore() {
-  const [envelope, setEnvelope] = useState<StoredSessionEnvelope>(
-    loadInitialEnvelope,
-  );
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [boot] = useState<InitialBootData>(loadInitialBootData);
+  const [registry, setRegistry] = useState<TableRegistry>(boot.registry);
+  const [envelopesByRoom, setEnvelopesByRoom] = useState<
+    Record<string, StoredSessionEnvelope>
+  >(boot.envelopesByRoom);
+  const [syncStatusByRoom, setSyncStatusByRoom] = useState<
+    Record<string, SyncStatus>
+  >({});
 
-  const envelopeRef = useRef<StoredSessionEnvelope>(envelope);
-  envelopeRef.current = envelope;
+  const registryRef = useRef<TableRegistry>(registry);
+  registryRef.current = registry;
 
-  const dirtyRef = useRef(false);
-  const debounceTimerRef = useRef<number | null>(null);
+  const envelopesRef =
+    useRef<Record<string, StoredSessionEnvelope>>(envelopesByRoom);
+  envelopesRef.current = envelopesByRoom;
+
+  const dirtyRoomsRef = useRef<Set<string>>(new Set());
+  const debounceTimersRef = useRef<Map<string, number>>(new Map());
   const mountedRef = useRef(true);
 
-  const clearDebounce = useCallback(() => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
+  const clearRoomDebounce = useCallback((targetRoomId: string) => {
+    const existing = debounceTimersRef.current.get(targetRoomId);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      debounceTimersRef.current.delete(targetRoomId);
     }
   }, []);
 
-  const pushNow = useCallback(
+  const setRoomSyncStatus = useCallback(
+    (targetRoomId: string, status: SyncStatus) => {
+      if (!mountedRef.current) return;
+      setSyncStatusByRoom((prev) =>
+        prev[targetRoomId] === status
+          ? prev
+          : { ...prev, [targetRoomId]: status },
+      );
+    },
+    [],
+  );
+
+  const applySharedPrefs = useCallback(
+    (
+      env: StoredSessionEnvelope,
+      shared?: { theme?: ThemeMode; keepAwake?: boolean },
+    ): StoredSessionEnvelope => {
+      if (!shared) return env;
+      const nextTheme = shared.theme ?? env.state.settings.theme;
+      const nextKeepAwake = shared.keepAwake ?? env.state.settings.keepAwake;
+      if (
+        nextTheme === env.state.settings.theme &&
+        nextKeepAwake === env.state.settings.keepAwake
+      ) {
+        return env;
+      }
+      return {
+        ...env,
+        state: {
+          ...env.state,
+          settings: {
+            ...env.state.settings,
+            theme: nextTheme,
+            keepAwake: nextKeepAwake,
+          },
+        },
+      };
+    },
+    [],
+  );
+
+  const pushRoomNow = useCallback(
     async (
+      targetRoomId: string,
       target: StoredSessionEnvelope,
       opts?: { keepalive?: boolean },
     ) => {
       if (target.revision === 0 && !hasMeaningfulData(target.state)) {
         return;
       }
-      if (mountedRef.current) {
-        setSyncStatus('saving');
-      }
+      setRoomSyncStatus(targetRoomId, 'saving');
       try {
         const res = await pushRemoteEnvelope(target, opts);
         if (!mountedRef.current) return;
 
         if (res.stale && res.data) {
-          const reconciled = chooseNewerEnvelope(
-            envelopeRef.current,
-            res.data,
-          );
+          const currentLocal = envelopesRef.current[targetRoomId] ?? null;
+          const reconciled = chooseNewerEnvelope(currentLocal, res.data);
           if (reconciled.source === 'remote' && reconciled.winner) {
-            envelopeRef.current = reconciled.winner;
-            writeLocalEnvelopeSync(reconciled.winner);
-            void idbWriteEnvelope(reconciled.winner);
-            setEnvelope(reconciled.winner);
+            const activeSettings =
+              envelopesRef.current[registryRef.current.activeRoomId]?.state
+                .settings;
+            const merged = applySharedPrefs(
+              reconciled.winner,
+              activeSettings
+                ? {
+                    theme: activeSettings.theme,
+                    keepAwake: activeSettings.keepAwake,
+                  }
+                : undefined,
+            );
+            envelopesRef.current = {
+              ...envelopesRef.current,
+              [targetRoomId]: merged,
+            };
+            if (registryRef.current.activeRoomId === targetRoomId) {
+              writeLocalEnvelopeSync(merged);
+            }
+            void idbWriteEnvelope(merged);
+            setEnvelopesByRoom((prev) => ({ ...prev, [targetRoomId]: merged }));
           }
-          dirtyRef.current = false;
-          setSyncStatus('synced');
+          dirtyRoomsRef.current.delete(targetRoomId);
+          setRoomSyncStatus(targetRoomId, 'synced');
           return;
         }
 
-        if (
-          envelopeRef.current.roomId === target.roomId &&
-          envelopeRef.current.revision === target.revision
-        ) {
-          dirtyRef.current = false;
+        const latest = envelopesRef.current[targetRoomId];
+        if (latest && latest.revision === target.revision) {
+          dirtyRoomsRef.current.delete(targetRoomId);
         }
-        setSyncStatus(res.ok ? 'synced' : 'offline');
+        setRoomSyncStatus(targetRoomId, res.ok ? 'synced' : 'offline');
       } catch {
-        if (mountedRef.current) {
-          setSyncStatus('offline');
-        }
+        setRoomSyncStatus(targetRoomId, 'offline');
       }
     },
-    [],
+    [applySharedPrefs, setRoomSyncStatus],
   );
 
-  const schedulePush = useCallback(
-    (target: StoredSessionEnvelope) => {
-      clearDebounce();
-      dirtyRef.current = true;
-      setSyncStatus('saving');
-      debounceTimerRef.current = window.setTimeout(() => {
-        debounceTimerRef.current = null;
-        void pushNow(target);
-      }, SYNC_DEBOUNCE_MS);
+  const flushRoom = useCallback(
+    (targetRoomId: string, opts?: { keepalive?: boolean }) => {
+      const env = envelopesRef.current[targetRoomId];
+      if (!env) return;
+      if (!dirtyRoomsRef.current.has(targetRoomId)) return;
+      clearRoomDebounce(targetRoomId);
+      void pushRoomNow(targetRoomId, env, opts);
     },
-    [clearDebounce, pushNow],
+    [clearRoomDebounce, pushRoomNow],
+  );
+
+  const scheduleRoomPush = useCallback(
+    (targetRoomId: string, target: StoredSessionEnvelope) => {
+      clearRoomDebounce(targetRoomId);
+      dirtyRoomsRef.current.add(targetRoomId);
+      setRoomSyncStatus(targetRoomId, 'saving');
+      const timerId = window.setTimeout(() => {
+        debounceTimersRef.current.delete(targetRoomId);
+        void pushRoomNow(targetRoomId, target);
+      }, SYNC_DEBOUNCE_MS);
+      debounceTimersRef.current.set(targetRoomId, timerId);
+    },
+    [clearRoomDebounce, pushRoomNow, setRoomSyncStatus],
+  );
+
+  const hydrateRoom = useCallback(
+    async (targetRoomId: string, signal?: AbortSignal) => {
+      const currentLocal =
+        envelopesRef.current[targetRoomId] ??
+        readLocalEnvelopeSync(targetRoomId, false) ??
+        makeEmptyEnvelope(targetRoomId);
+
+      const [idbEnv, remoteResult] = await Promise.all([
+        idbReadEnvelope(targetRoomId),
+        fetchRemoteEnvelope(targetRoomId, signal)
+          .then((data) => ({ ok: true as const, data }))
+          .catch(() => ({ ok: false as const, data: null })),
+      ]);
+
+      if (!mountedRef.current) return;
+      if (!registryRef.current.tables.some((t) => t.roomId === targetRoomId)) {
+        return;
+      }
+
+      const activeSettings =
+        envelopesRef.current[registryRef.current.activeRoomId]?.state.settings;
+      const sharedPrefs = activeSettings
+        ? { theme: activeSettings.theme, keepAwake: activeSettings.keepAwake }
+        : undefined;
+
+      const localBest =
+        chooseNewerEnvelope(currentLocal, idbEnv).winner ?? currentLocal;
+
+      if (!remoteResult.ok) {
+        const merged = applySharedPrefs(localBest, sharedPrefs);
+        envelopesRef.current = {
+          ...envelopesRef.current,
+          [targetRoomId]: merged,
+        };
+        if (registryRef.current.activeRoomId === targetRoomId) {
+          writeLocalEnvelopeSync(merged);
+        }
+        setEnvelopesByRoom((prev) => ({ ...prev, [targetRoomId]: merged }));
+        if (merged.revision > 0 || hasMeaningfulData(merged.state)) {
+          dirtyRoomsRef.current.add(targetRoomId);
+        }
+        setRoomSyncStatus(targetRoomId, 'offline');
+        return;
+      }
+
+      const decision = chooseNewerEnvelope(localBest, remoteResult.data);
+      if (decision.source === 'remote' && decision.winner) {
+        const merged = applySharedPrefs(decision.winner, sharedPrefs);
+        envelopesRef.current = {
+          ...envelopesRef.current,
+          [targetRoomId]: merged,
+        };
+        if (registryRef.current.activeRoomId === targetRoomId) {
+          writeLocalEnvelopeSync(merged);
+        }
+        void idbWriteEnvelope(merged);
+        setEnvelopesByRoom((prev) => ({ ...prev, [targetRoomId]: merged }));
+        dirtyRoomsRef.current.delete(targetRoomId);
+        setRoomSyncStatus(targetRoomId, 'synced');
+      } else if (decision.shouldPushLocal && decision.winner) {
+        const merged = applySharedPrefs(decision.winner, sharedPrefs);
+        envelopesRef.current = {
+          ...envelopesRef.current,
+          [targetRoomId]: merged,
+        };
+        if (registryRef.current.activeRoomId === targetRoomId) {
+          writeLocalEnvelopeSync(merged);
+        }
+        void idbWriteEnvelope(merged);
+        setEnvelopesByRoom((prev) => ({ ...prev, [targetRoomId]: merged }));
+        await pushRoomNow(targetRoomId, merged);
+      } else if (remoteResult.data) {
+        dirtyRoomsRef.current.delete(targetRoomId);
+        setRoomSyncStatus(targetRoomId, 'synced');
+      } else {
+        setRoomSyncStatus(targetRoomId, 'idle');
+      }
+    },
+    [applySharedPrefs, pushRoomNow, setRoomSyncStatus],
   );
 
   const dispatch = useCallback(
     (action: DominoAction) => {
-      const current = envelopeRef.current;
+      const activeRoomId = registryRef.current.activeRoomId;
+      const current =
+        envelopesRef.current[activeRoomId] ?? makeEmptyEnvelope(activeRoomId);
       const nextState = dominoReducer(current.state, action);
       if (nextState === current.state) return;
 
       const nextEnvelope: StoredSessionEnvelope = {
         version: 1,
-        roomId: current.roomId,
+        roomId: activeRoomId,
         updatedAt: Date.now(),
         revision: current.revision + 1,
         state: nextState,
       };
 
-      // 1. Synchronous localStorage write on the exact interaction tick
-      envelopeRef.current = nextEnvelope;
+      const isSharedPrefChange =
+        action.type === 'SET_THEME' ||
+        (action.type === 'UPDATE_SETTINGS' &&
+          ('theme' in action.patch || 'keepAwake' in action.patch));
+
+      const nextMap: Record<string, StoredSessionEnvelope> = {
+        ...envelopesRef.current,
+        [activeRoomId]: nextEnvelope,
+      };
+
+      if (isSharedPrefChange) {
+        const shared = {
+          theme: nextState.settings.theme,
+          keepAwake: nextState.settings.keepAwake,
+        };
+        for (const [rid, env] of Object.entries(nextMap)) {
+          if (rid === activeRoomId) continue;
+          const updated = applySharedPrefs(env, shared);
+          nextMap[rid] = updated;
+        }
+      }
+
+      envelopesRef.current = nextMap;
       writeLocalEnvelopeSync(nextEnvelope);
-
-      // 2. React state update
-      setEnvelope(nextEnvelope);
-
-      // 3. Asynchronous IndexedDB mirror
+      setEnvelopesByRoom(nextMap);
       void idbWriteEnvelope(nextEnvelope);
-
-      // 4. Debounced Cloudflare KV backup
-      schedulePush(nextEnvelope);
+      scheduleRoomPush(activeRoomId, nextEnvelope);
     },
-    [schedulePush],
+    [applySharedPrefs, scheduleRoomPush],
   );
 
-  const createFreshRoom = useCallback(() => {
-    clearDebounce();
-    dirtyRef.current = false;
+  const addTable = useCallback(
+    (customLabel?: string) => {
+      const currentReg = registryRef.current;
+      if (currentReg.tables.length >= MAX_TABLES) return;
 
-    const current = envelopeRef.current;
-    const freshRoomId = generateRoomId();
-    const freshState: DominoState = {
-      ...createInitialState(),
-      settings: {
-        ...current.state.settings,
-      },
-      participants: createParticipants(
-        current.state.settings.mode,
-        current.state.settings.playerCount,
+      // Flush outgoing active table cleanly before switching
+      flushRoom(currentReg.activeRoomId);
+
+      const currentActive = envelopesRef.current[currentReg.activeRoomId];
+      const freshRoomId = generateRoomId();
+      const label =
+        customLabel?.trim().slice(0, 18) ||
+        getNextTableLabel(currentReg.tables);
+
+      const freshMeta: TableMeta = {
+        roomId: freshRoomId,
+        label,
+        createdAt: Date.now(),
+      };
+      const nextRegistry: TableRegistry = {
+        version: 1,
+        activeRoomId: freshRoomId,
+        tables: [...currentReg.tables, freshMeta],
+      };
+
+      const freshEnvelope = makeEmptyEnvelope(freshRoomId, {
+        theme: currentActive?.state.settings.theme ?? 'dark',
+        keepAwake: currentActive?.state.settings.keepAwake ?? false,
+      });
+
+      registryRef.current = nextRegistry;
+      envelopesRef.current = {
+        ...envelopesRef.current,
+        [freshRoomId]: freshEnvelope,
+      };
+
+      writeTableRegistrySync(nextRegistry);
+      writeLocalEnvelopeSync(freshEnvelope);
+      syncRoomUrl(freshRoomId);
+      void idbWriteRegistry(nextRegistry);
+      void idbWriteEnvelope(freshEnvelope);
+
+      setRegistry(nextRegistry);
+      setEnvelopesByRoom({ ...envelopesRef.current });
+      setRoomSyncStatus(freshRoomId, 'idle');
+    },
+    [flushRoom, setRoomSyncStatus],
+  );
+
+  const switchTable = useCallback(
+    (targetRoomId: string) => {
+      const currentReg = registryRef.current;
+      if (currentReg.activeRoomId === targetRoomId) return;
+      if (!currentReg.tables.some((t) => t.roomId === targetRoomId)) return;
+
+      // Flush outgoing room so zero edits are dropped
+      flushRoom(currentReg.activeRoomId);
+
+      const currentActive = envelopesRef.current[currentReg.activeRoomId];
+      const shared = currentActive
+        ? {
+            theme: currentActive.state.settings.theme,
+            keepAwake: currentActive.state.settings.keepAwake,
+          }
+        : undefined;
+
+      const nextRegistry: TableRegistry = {
+        ...currentReg,
+        activeRoomId: targetRoomId,
+      };
+
+      const existingTarget =
+        envelopesRef.current[targetRoomId] ??
+        readLocalEnvelopeSync(targetRoomId, false) ??
+        makeEmptyEnvelope(targetRoomId, shared);
+      const mergedTarget = applySharedPrefs(existingTarget, shared);
+
+      registryRef.current = nextRegistry;
+      envelopesRef.current = {
+        ...envelopesRef.current,
+        [targetRoomId]: mergedTarget,
+      };
+
+      writeTableRegistrySync(nextRegistry);
+      writeLocalEnvelopeSync(mergedTarget);
+      syncRoomUrl(targetRoomId);
+      void idbWriteRegistry(nextRegistry);
+
+      setRegistry(nextRegistry);
+      setEnvelopesByRoom({ ...envelopesRef.current });
+      void hydrateRoom(targetRoomId);
+    },
+    [applySharedPrefs, flushRoom, hydrateRoom],
+  );
+
+  const renameTable = useCallback((targetRoomId: string, label: string) => {
+    const trimmed = label.trim().slice(0, 18);
+    if (!trimmed) return;
+    const currentReg = registryRef.current;
+    const exists = currentReg.tables.some((t) => t.roomId === targetRoomId);
+    if (!exists) return;
+
+    const nextRegistry: TableRegistry = {
+      ...currentReg,
+      tables: currentReg.tables.map((t) =>
+        t.roomId === targetRoomId ? { ...t, label: trimmed } : t,
       ),
     };
 
-    const freshEnvelope: StoredSessionEnvelope = {
-      version: 1,
-      roomId: freshRoomId,
-      updatedAt: 0,
-      revision: 0,
-      state: freshState,
-    };
+    registryRef.current = nextRegistry;
+    writeTableRegistrySync(nextRegistry);
+    void idbWriteRegistry(nextRegistry);
+    setRegistry(nextRegistry);
+  }, []);
 
-    syncRoomUrl(freshRoomId);
-    envelopeRef.current = freshEnvelope;
-    writeLocalEnvelopeSync(freshEnvelope);
-    void idbWriteEnvelope(freshEnvelope);
-    setEnvelope(freshEnvelope);
-    setSyncStatus('idle');
-  }, [clearDebounce]);
+  const removeTable = useCallback(
+    (targetRoomId: string) => {
+      const currentReg = registryRef.current;
+      if (currentReg.tables.length <= 1) return;
 
-  // Initial IndexedDB + Cloudflare KV hydration and reconciliation
+      const idx = currentReg.tables.findIndex(
+        (t) => t.roomId === targetRoomId,
+      );
+      if (idx === -1) return;
+
+      clearRoomDebounce(targetRoomId);
+      dirtyRoomsRef.current.delete(targetRoomId);
+      deleteLocalRoomSync(targetRoomId);
+      void idbDeleteEnvelope(targetRoomId);
+
+      const nextTables = currentReg.tables.filter(
+        (t) => t.roomId !== targetRoomId,
+      );
+      const wasActive = currentReg.activeRoomId === targetRoomId;
+      const nextActiveId = wasActive
+        ? nextTables[Math.min(idx, nextTables.length - 1)].roomId
+        : currentReg.activeRoomId;
+
+      const nextRegistry: TableRegistry = {
+        version: 1,
+        activeRoomId: nextActiveId,
+        tables: nextTables,
+      };
+
+      const nextEnvelopes = { ...envelopesRef.current };
+      delete nextEnvelopes[targetRoomId];
+
+      registryRef.current = nextRegistry;
+      envelopesRef.current = nextEnvelopes;
+
+      writeTableRegistrySync(nextRegistry);
+      void idbWriteRegistry(nextRegistry);
+      setRegistry(nextRegistry);
+      setEnvelopesByRoom(nextEnvelopes);
+      setSyncStatusByRoom((prev) => {
+        const copy = { ...prev };
+        delete copy[targetRoomId];
+        return copy;
+      });
+
+      if (wasActive) {
+        const nextActiveEnv = nextEnvelopes[nextActiveId];
+        if (nextActiveEnv) {
+          writeLocalEnvelopeSync(nextActiveEnv);
+        }
+        syncRoomUrl(nextActiveId);
+        void hydrateRoom(nextActiveId);
+      }
+    },
+    [clearRoomDebounce, hydrateRoom],
+  );
+
+  // Initial mount hydration (registry IDB fallback + active room KV/IDB sync)
   useEffect(() => {
     mountedRef.current = true;
-    const activeRoomId = envelopeRef.current.roomId;
     const controller = new AbortController();
 
-    const hydrate = async () => {
-      const [idbEnv, remoteResult] = await Promise.all([
-        idbReadEnvelope(activeRoomId),
-        fetchRemoteEnvelope(activeRoomId, controller.signal)
-          .then((data) => ({ ok: true as const, data }))
-          .catch(() => ({ ok: false as const, data: null })),
-      ]);
-
+    const bootHydrate = async () => {
+      const activeId = registryRef.current.activeRoomId;
+      const idbReg = await idbReadRegistry();
       if (
-        !mountedRef.current ||
-        envelopeRef.current.roomId !== activeRoomId
+        idbReg &&
+        registryRef.current.tables.length === 1 &&
+        idbReg.tables.length > 1 &&
+        idbReg.tables.some((t) => t.roomId === activeId)
       ) {
-        return;
-      }
-
-      // First reconcile localStorage vs IndexedDB backup
-      const localBest = chooseNewerEnvelope(
-        envelopeRef.current,
-        idbEnv,
-      ).winner;
-
-      if (!remoteResult.ok) {
-        if (localBest && localBest !== envelopeRef.current) {
-          envelopeRef.current = localBest;
-          writeLocalEnvelopeSync(localBest);
-          setEnvelope(localBest);
+        const restored: TableRegistry = { ...idbReg, activeRoomId: activeId };
+        const nextMap = { ...envelopesRef.current };
+        for (const t of restored.tables) {
+          if (!nextMap[t.roomId]) {
+            nextMap[t.roomId] =
+              readLocalEnvelopeSync(t.roomId, false) ??
+              makeEmptyEnvelope(t.roomId);
+          }
         }
-        if (
-          localBest &&
-          (localBest.revision > 0 || hasMeaningfulData(localBest.state))
-        ) {
-          dirtyRef.current = true;
-        }
-        setSyncStatus('offline');
-        return;
-      }
-
-      const decision = chooseNewerEnvelope(localBest, remoteResult.data);
-
-      if (decision.source === 'remote' && decision.winner) {
-        envelopeRef.current = decision.winner;
-        writeLocalEnvelopeSync(decision.winner);
-        void idbWriteEnvelope(decision.winner);
-        setEnvelope(decision.winner);
-        dirtyRef.current = false;
-        setSyncStatus('synced');
-      } else if (decision.shouldPushLocal && decision.winner) {
-        envelopeRef.current = decision.winner;
-        writeLocalEnvelopeSync(decision.winner);
-        void idbWriteEnvelope(decision.winner);
-        if (decision.winner !== envelope) {
-          setEnvelope(decision.winner);
-        }
-        await pushNow(decision.winner);
-      } else if (remoteResult.data) {
-        dirtyRef.current = false;
-        setSyncStatus('synced');
+        registryRef.current = restored;
+        envelopesRef.current = nextMap;
+        writeTableRegistrySync(restored);
+        setRegistry(restored);
+        setEnvelopesByRoom(nextMap);
       } else {
-        setSyncStatus('idle');
+        void idbWriteRegistry(registryRef.current);
       }
+
+      await hydrateRoom(activeId, controller.signal);
     };
 
-    void hydrate();
+    void bootHydrate();
 
     return () => {
       mountedRef.current = false;
       controller.abort();
     };
-    // Run only once on mount for the resolved room
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Flush immediately on tab close / backgrounding and retry when back online
+  // Flush on exit / tab hidden & reconnect
   useEffect(() => {
-    const flushOnExit = () => {
-      const current = envelopeRef.current;
-      writeLocalEnvelopeSync(current);
-      if (
-        dirtyRef.current &&
-        (current.revision > 0 || hasMeaningfulData(current.state))
-      ) {
-        clearDebounce();
-        void pushRemoteEnvelope(current, { keepalive: true }).catch(() => {});
+    const flushAllOnExit = () => {
+      writeTableRegistrySync(registryRef.current);
+      const activeEnv = envelopesRef.current[registryRef.current.activeRoomId];
+      if (activeEnv) {
+        writeLocalEnvelopeSync(activeEnv);
+      }
+      for (const dirtyId of Array.from(dirtyRoomsRef.current)) {
+        flushRoom(dirtyId, { keepalive: true });
       }
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        flushOnExit();
+        flushAllOnExit();
       }
     };
 
     const handleOnline = () => {
-      if (dirtyRef.current) {
-        void pushNow(envelopeRef.current);
+      for (const dirtyId of Array.from(dirtyRoomsRef.current)) {
+        const env = envelopesRef.current[dirtyId];
+        if (env) void pushRoomNow(dirtyId, env);
       }
     };
 
-    window.addEventListener('pagehide', flushOnExit);
+    window.addEventListener('pagehide', flushAllOnExit);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('online', handleOnline);
 
     return () => {
-      clearDebounce();
-      window.removeEventListener('pagehide', flushOnExit);
+      for (const timer of debounceTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      debounceTimersRef.current.clear();
+      window.removeEventListener('pagehide', flushAllOnExit);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnline);
     };
-  }, [clearDebounce, pushNow]);
+  }, [flushRoom, pushRoomNow]);
+
+  const activeRoomId = registry.activeRoomId;
+  const activeEnvelope =
+    envelopesByRoom[activeRoomId] ?? makeEmptyEnvelope(activeRoomId);
+  const activeTable =
+    registry.tables.find((t) => t.roomId === activeRoomId) ?? registry.tables[0];
+
+  const tableSummaries = useMemo<TableSummary[]>(
+    () =>
+      registry.tables.map((table) => {
+        const env = envelopesByRoom[table.roomId];
+        const s = env?.state ?? createInitialState();
+        const scores = computeScores(s.participants, s.rounds);
+        return {
+          table,
+          state: s,
+          scores,
+          summary: formatTableSummary(
+            s.participants,
+            scores,
+            s.rounds.length > 0,
+          ),
+          handsCount: s.rounds.length,
+          hasSeriesData:
+            s.matchHistory.length > 0 ||
+            s.participants.some((p) => p.seriesWins > 0),
+        };
+      }),
+    [registry.tables, envelopesByRoom],
+  );
 
   return {
-    state: envelope.state,
+    state: activeEnvelope.state,
     dispatch,
-    roomId: envelope.roomId,
-    syncStatus,
-    createFreshRoom,
+    roomId: activeRoomId,
+    activeTable,
+    tables: registry.tables,
+    tableSummaries,
+    canAddTable: registry.tables.length < MAX_TABLES,
+    syncStatus: syncStatusByRoom[activeRoomId] ?? 'idle',
+    addTable,
+    switchTable,
+    renameTable,
+    removeTable,
   };
 }

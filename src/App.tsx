@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionDock } from './components/ActionDock';
 import { ConfirmDialog } from './components/ConfirmDialog';
-import { HistorySheet } from './components/HistorySheet';
+import { InlineHistory } from './components/InlineHistory';
 import { ScoreCard } from './components/ScoreCard';
 import { ScoreEntrySheet } from './components/ScoreEntrySheet';
 import { SettingsSheet } from './components/SettingsSheet';
+import { TableBar } from './components/TableBar';
+import { TablesSheet } from './components/TablesSheet';
 import { TopBar } from './components/TopBar';
 import { VictoryModal } from './components/VictoryModal';
 import { useDominoStore } from './hooks/useDominoStore';
@@ -15,19 +17,32 @@ import type { BonusType, GameMode } from './types/domino';
 type PendingConfirm =
   | { kind: 'reset-match' }
   | { kind: 'reset-series' }
-  | { kind: 'new-room' }
+  | { kind: 'delete-table'; roomId: string; label: string }
   | { kind: 'mode-change'; mode: GameMode; playerCount?: 2 | 3 | 4 };
 
 export function App() {
-  const { state, dispatch, roomId, syncStatus, createFreshRoom } =
-    useDominoStore();
+  const {
+    state,
+    dispatch,
+    roomId,
+    activeTable,
+    tableSummaries,
+    canAddTable,
+    syncStatus,
+    addTable,
+    switchTable,
+    renameTable,
+    removeTable,
+  } = useDominoStore();
   useWakeLock(state.settings.keepAwake);
+
+  const historySectionRef = useRef<HTMLElement | null>(null);
 
   const [entryOpen, setEntryOpen] = useState(false);
   const [entryParticipantId, setEntryParticipantId] = useState(
     state.participants[0]?.id ?? 'team-1',
   );
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [tablesOpen, setTablesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(
     null,
@@ -52,9 +67,6 @@ export function App() {
     () => getLeadingIds(state.participants, scores),
     [state.participants, scores],
   );
-
-  const lastRound =
-    state.rounds.length > 0 ? state.rounds[state.rounds.length - 1] : null;
 
   const activeCompletedMatch = useMemo(
     () =>
@@ -92,15 +104,28 @@ export function App() {
     }
   };
 
+  const handleRequestDeleteTable = (targetRoomId: string, label: string) => {
+    const targetSummary = tableSummaries.find(
+      (t) => t.table.roomId === targetRoomId,
+    );
+    if (
+      targetSummary &&
+      (targetSummary.handsCount > 0 || targetSummary.hasSeriesData)
+    ) {
+      setPendingConfirm({ kind: 'delete-table', roomId: targetRoomId, label });
+    } else {
+      removeTable(targetRoomId);
+    }
+  };
+
   const handleConfirmAction = () => {
     if (!pendingConfirm) return;
     if (pendingConfirm.kind === 'reset-match') {
       dispatch({ type: 'START_NEW_MATCH' });
     } else if (pendingConfirm.kind === 'reset-series') {
       dispatch({ type: 'RESET_SERIES' });
-    } else if (pendingConfirm.kind === 'new-room') {
-      createFreshRoom();
-      setSettingsOpen(false);
+    } else if (pendingConfirm.kind === 'delete-table') {
+      removeTable(pendingConfirm.roomId);
     } else if (pendingConfirm.kind === 'mode-change') {
       dispatch({
         type: 'SET_MODE',
@@ -117,11 +142,12 @@ export function App() {
   return (
     <div className="ambient-canvas min-h-[100dvh] w-full flex flex-col px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
       <TopBar
+        activeTableLabel={activeTable.label}
         targetScore={state.settings.targetScore}
         theme={state.settings.theme}
         hasRounds={state.rounds.length > 0}
+        onOpenTables={() => setTablesOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
-        onOpenHistory={() => setHistoryOpen(true)}
         onToggleTheme={() =>
           dispatch({
             type: 'SET_THEME',
@@ -135,15 +161,26 @@ export function App() {
         }}
       />
 
-      <main className="flex-1 w-full max-w-2xl mx-auto flex flex-col justify-center py-6 sm:py-10">
+      <TableBar
+        tableSummaries={tableSummaries}
+        activeRoomId={roomId}
+        canAddTable={canAddTable}
+        onSelectTable={switchTable}
+        onAddTable={() => addTable()}
+        onManageTables={() => setTablesOpen(true)}
+      />
+
+      <main className="flex-1 w-full max-w-2xl mx-auto flex flex-col justify-start sm:justify-center pt-5 sm:pt-8">
         <div
           className={`grid gap-3.5 sm:gap-5 ${
-            state.participants.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'
+            state.participants.length === 3
+              ? 'grid-cols-1 sm:grid-cols-3'
+              : 'grid-cols-2'
           }`}
         >
           {state.participants.map((participant) => (
             <ScoreCard
-              key={participant.id}
+              key={`${roomId}-${participant.id}`}
               participant={participant}
               score={scores[participant.id] ?? 0}
               targetScore={state.settings.targetScore}
@@ -160,17 +197,28 @@ export function App() {
             />
           ))}
         </div>
-      </main>
 
-      <ActionDock
-        mode={state.settings.mode}
-        participants={state.participants}
-        lastRound={lastRound}
-        handCount={state.rounds.length}
-        onQuickAdd={openEntryFor}
-        onUndo={() => dispatch({ type: 'UNDO_LAST_ROUND' })}
-        onOpenHistory={() => setHistoryOpen(true)}
-      />
+        <ActionDock
+          mode={state.settings.mode}
+          participants={state.participants}
+          canUndo={state.rounds.length > 0}
+          onQuickAdd={openEntryFor}
+          onUndo={() => dispatch({ type: 'UNDO_LAST_ROUND' })}
+        />
+
+        <InlineHistory
+          participants={state.participants}
+          rounds={state.rounds}
+          matchHistory={state.matchHistory}
+          sectionRef={historySectionRef}
+          onEditRound={(roundId, points) =>
+            dispatch({ type: 'EDIT_ROUND', roundId, points })
+          }
+          onDeleteRound={(roundId) =>
+            dispatch({ type: 'DELETE_ROUND', roundId })
+          }
+        />
+      </main>
 
       <ScoreEntrySheet
         open={entryOpen}
@@ -183,39 +231,32 @@ export function App() {
         onSubmit={handleAddRound}
       />
 
-      <HistorySheet
-        open={historyOpen}
-        participants={state.participants}
-        rounds={state.rounds}
-        matchHistory={state.matchHistory}
-        onClose={() => setHistoryOpen(false)}
-        onEditRound={(roundId, points) =>
-          dispatch({ type: 'EDIT_ROUND', roundId, points })
-        }
-        onDeleteRound={(roundId) =>
-          dispatch({ type: 'DELETE_ROUND', roundId })
-        }
+      <TablesSheet
+        open={tablesOpen}
+        tableSummaries={tableSummaries}
+        activeRoomId={roomId}
+        canAddTable={canAddTable}
+        onClose={() => setTablesOpen(false)}
+        onSelectTable={switchTable}
+        onAddTable={() => addTable()}
+        onRenameTable={renameTable}
+        onRequestDeleteTable={handleRequestDeleteTable}
       />
 
       <SettingsSheet
         open={settingsOpen}
         settings={state.settings}
         hasSeriesData={hasSeriesData}
+        tableLabel={activeTable.label}
         roomId={roomId}
+        canAddTable={canAddTable}
         syncStatus={syncStatus}
         onClose={() => setSettingsOpen(false)}
         onRequestModeChange={handleRequestModeChange}
         onUpdateSettings={(patch) =>
           dispatch({ type: 'UPDATE_SETTINGS', patch })
         }
-        onNewRoom={() => {
-          if (state.rounds.length > 0 || hasSeriesData) {
-            setPendingConfirm({ kind: 'new-room' });
-          } else {
-            createFreshRoom();
-            setSettingsOpen(false);
-          }
-        }}
+        onAddTable={() => addTable()}
         onResetSeries={() => setPendingConfirm({ kind: 'reset-series' })}
       />
 
@@ -225,7 +266,12 @@ export function App() {
         onNewMatch={() => dispatch({ type: 'START_NEW_MATCH' })}
         onViewHistory={() => {
           dispatch({ type: 'DISMISS_VICTORY' });
-          setHistoryOpen(true);
+          window.requestAnimationFrame(() => {
+            historySectionRef.current?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'nearest',
+            });
+          });
         }}
         onClose={() => dispatch({ type: 'DISMISS_VICTORY' })}
       />
@@ -235,8 +281,8 @@ export function App() {
         title={
           pendingConfirm?.kind === 'reset-series'
             ? 'Reiniciar serie'
-            : pendingConfirm?.kind === 'new-room'
-              ? 'Nueva mesa'
+            : pendingConfirm?.kind === 'delete-table'
+              ? `Eliminar ${pendingConfirm.label}`
               : pendingConfirm?.kind === 'mode-change'
                 ? 'Cambiar modalidad'
                 : 'Nueva partida'
@@ -244,8 +290,8 @@ export function App() {
         description={
           pendingConfirm?.kind === 'reset-series'
             ? 'Se borrarán las victorias acumuladas y el historial de partidas completadas.'
-            : pendingConfirm?.kind === 'new-room'
-              ? 'Se generará un código nuevo y un enlace limpio para otra partida.'
+            : pendingConfirm?.kind === 'delete-table'
+              ? 'Se quitará esta mesa de tu dispositivo. Su enlace compartible seguirá activo en la nube hasta expirar.'
               : pendingConfirm?.kind === 'mode-change'
                 ? 'Cambiar de modalidad reiniciará los puntos de la partida actual.'
                 : 'Se reiniciarán los puntos de la partida actual. Las victorias de la serie se conservan.'
@@ -253,13 +299,16 @@ export function App() {
         confirmLabel={
           pendingConfirm?.kind === 'reset-series'
             ? 'Reiniciar'
-            : pendingConfirm?.kind === 'new-room'
-              ? 'Crear mesa'
+            : pendingConfirm?.kind === 'delete-table'
+              ? 'Eliminar'
               : pendingConfirm?.kind === 'mode-change'
                 ? 'Cambiar'
                 : 'Reiniciar'
         }
-        destructive={pendingConfirm?.kind === 'reset-series'}
+        destructive={
+          pendingConfirm?.kind === 'reset-series' ||
+          pendingConfirm?.kind === 'delete-table'
+        }
         onConfirm={handleConfirmAction}
         onCancel={() => setPendingConfirm(null)}
       />

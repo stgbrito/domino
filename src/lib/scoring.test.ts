@@ -4,6 +4,7 @@ import {
   computeScores,
   createParticipants,
   detectWinner,
+  formatTableSummary,
   getLeadingIds,
   getRemainingPoints,
   isZapato,
@@ -169,5 +170,24 @@ describe('scoring engine', () => {
     // Direct reconcileVictoryState idempotency check
     const rechecked = reconcileVictoryState(state);
     expect(rechecked).toEqual(state);
+  });
+
+  it('formats table summaries for empty, pairs, and individual tables', () => {
+    const pairs = createParticipants('pairs', 2);
+    expect(formatTableSummary(pairs, { 'team-1': 0, 'team-2': 0 }, false)).toBe(
+      '',
+    );
+    expect(
+      formatTableSummary(pairs, { 'team-1': 120, 'team-2': 85 }, true),
+    ).toBe('120–85');
+
+    const three = createParticipants('individual', 3);
+    expect(
+      formatTableSummary(
+        three,
+        { 'player-1': 45, 'player-2': 30, 'player-3': 15 },
+        true,
+      ),
+    ).toBe('45·30·15');
   });
 });

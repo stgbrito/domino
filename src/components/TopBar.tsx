@@ -1,23 +1,25 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { History, Moon, RotateCcw, Sun } from 'lucide-react';
+import { ChevronDown, Moon, RotateCcw, Sun } from 'lucide-react';
 import type { ThemeMode } from '../types/domino';
 
 interface TopBarProps {
+  activeTableLabel: string;
   targetScore: number | null;
   theme: ThemeMode;
   hasRounds: boolean;
+  onOpenTables: () => void;
   onOpenSettings: () => void;
-  onOpenHistory: () => void;
   onToggleTheme: () => void;
   onResetMatch: () => void;
 }
 
 export function TopBar({
+  activeTableLabel,
   targetScore,
   theme,
   hasRounds,
+  onOpenTables,
   onOpenSettings,
-  onOpenHistory,
   onToggleTheme,
   onResetMatch,
 }: TopBarProps) {
@@ -25,9 +27,9 @@ export function TopBar({
     <header className="w-full max-w-2xl mx-auto flex items-center justify-between gap-3 pt-1">
       <button
         type="button"
-        onClick={onOpenSettings}
-        className="flex items-center gap-2.5 group focus:outline-none"
-        aria-label="Abrir ajustes"
+        onClick={onOpenTables}
+        className="flex items-center gap-2.5 group focus:outline-none min-w-0"
+        aria-label="Gestionar mesas"
       >
         <span
           className="glass-icon-btn w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
@@ -64,12 +66,16 @@ export function TopBar({
             <circle cx="10.5" cy="15.8" r="1.3" fill="currentColor" />
           </svg>
         </span>
-        <span className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)] opacity-90 group-hover:opacity-100 transition-opacity">
-          Dominó
+        <span className="inline-flex items-center gap-1 min-w-0 text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)] opacity-90 group-hover:opacity-100 transition-opacity">
+          <span className="truncate">{activeTableLabel}</span>
+          <ChevronDown
+            className="w-3.5 h-3.5 opacity-55 shrink-0"
+            strokeWidth={2}
+          />
         </span>
       </button>
 
-      <nav className="flex items-center gap-2" aria-label="Controles">
+      <nav className="flex items-center gap-2 shrink-0" aria-label="Controles">
         <button
           type="button"
           onClick={onOpenSettings}
@@ -77,21 +83,6 @@ export function TopBar({
           aria-label="Configurar meta y modalidad"
         >
           {targetScore !== null ? `${targetScore} pts` : 'Libre'}
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenHistory}
-          className="glass-icon-btn relative w-9 h-9 rounded-full flex items-center justify-center"
-          aria-label="Historial"
-        >
-          <History className="w-[17px] h-[17px]" strokeWidth={1.75} />
-          {hasRounds && (
-            <span
-              className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-[var(--accent-sapphire)]"
-              aria-hidden="true"
-            />
-          )}
         </button>
 
         <button
