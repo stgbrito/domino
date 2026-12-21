@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActionDock } from './components/ActionDock';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { InlineHistory } from './components/InlineHistory';
 import { ScoreCard } from './components/ScoreCard';
@@ -186,7 +185,16 @@ export function App() {
               targetScore={state.settings.targetScore}
               isLeading={leadingIds.includes(participant.id)}
               compact={isCompactGrid}
+              bonusesEnabled={state.settings.bonusesEnabled}
+              bonusPoints={state.settings.bonusPoints}
               onAddPoints={() => openEntryFor(participant.id)}
+              onQuickPase={() =>
+                handleAddRound(
+                  participant.id,
+                  state.settings.bonusPoints,
+                  'pase',
+                )
+              }
               onRename={(name) =>
                 dispatch({
                   type: 'RENAME_PARTICIPANT',
@@ -197,14 +205,6 @@ export function App() {
             />
           ))}
         </div>
-
-        <ActionDock
-          mode={state.settings.mode}
-          participants={state.participants}
-          canUndo={state.rounds.length > 0}
-          onQuickAdd={openEntryFor}
-          onUndo={() => dispatch({ type: 'UNDO_LAST_ROUND' })}
-        />
 
         <InlineHistory
           participants={state.participants}
@@ -217,6 +217,7 @@ export function App() {
           onDeleteRound={(roundId) =>
             dispatch({ type: 'DELETE_ROUND', roundId })
           }
+          onUndo={() => dispatch({ type: 'UNDO_LAST_ROUND' })}
         />
       </main>
 

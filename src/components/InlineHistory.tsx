@@ -1,6 +1,6 @@
 import { useState, type RefObject } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Pencil, Trash2, Trophy } from 'lucide-react';
+import { Check, Pencil, Trash2, Trophy, Undo2 } from 'lucide-react';
 import {
   ACCENT_CSS_VAR,
   BONUS_LABELS,
@@ -17,6 +17,7 @@ interface InlineHistoryProps {
   sectionRef?: RefObject<HTMLElement | null>;
   onEditRound: (roundId: string, points: number) => void;
   onDeleteRound: (roundId: string) => void;
+  onUndo: () => void;
 }
 
 function formatTime(timestamp: number): string {
@@ -37,6 +38,7 @@ export function InlineHistory({
   sectionRef,
   onEditRound,
   onDeleteRound,
+  onUndo,
 }: InlineHistoryProps) {
   const [tab, setTab] = useState<HistoryTab>('hands');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -62,7 +64,7 @@ export function InlineHistory({
     return (
       <section
         ref={sectionRef}
-        className="w-full max-w-2xl mx-auto mt-8 sm:mt-10 text-center"
+        className="w-full max-w-2xl mx-auto mt-5 sm:mt-7 text-center"
         aria-label="Historial"
       >
         <p className="py-2 text-[12px] font-medium tracking-[0.01em] text-[var(--text-tertiary)]">
@@ -78,41 +80,58 @@ export function InlineHistory({
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      className="glass-card w-full max-w-2xl mx-auto mt-8 sm:mt-10 rounded-[24px] overflow-hidden"
+      className="glass-card w-full max-w-2xl mx-auto mt-5 sm:mt-7 rounded-[24px] overflow-hidden"
       aria-label="Historial"
     >
       {/* Minimal underline tab header */}
-      <div className="px-4 sm:px-5 border-b border-[var(--glass-divider)] flex items-center gap-5">
-        {(
-          [
-            { id: 'hands', label: 'Manos', count: rounds.length },
-            { id: 'matches', label: 'Partidas', count: matchHistory.length },
-          ] as const
-        ).map((item) => {
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`relative py-3 text-[13px] font-medium tabular-nums transition-colors inline-flex items-center gap-1.5 ${
-                active
-                  ? 'text-[var(--text-primary)]'
-                  : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]'
-              }`}
-            >
-              <span>{item.label}</span>
-              <span className="opacity-60 font-normal">{item.count}</span>
-              {active && (
-                <motion.span
-                  layoutId="inline-history-tab"
-                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                  className="absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-[var(--text-primary)] opacity-80"
-                />
-              )}
-            </button>
-          );
-        })}
+      <div className="px-4 sm:px-5 border-b border-[var(--glass-divider)] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-4 sm:gap-5">
+          {(
+            [
+              { id: 'hands', label: 'Manos', count: rounds.length },
+              { id: 'matches', label: 'Partidas', count: matchHistory.length },
+            ] as const
+          ).map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`relative py-3 text-[13px] font-medium tabular-nums transition-colors inline-flex items-center gap-1.5 ${
+                  active
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]'
+                }`}
+              >
+                <span>{item.label}</span>
+                <span className="opacity-60 font-normal">{item.count}</span>
+                {active && (
+                  <motion.span
+                    layoutId="inline-history-tab"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className="absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-[var(--text-primary)] opacity-80"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {rounds.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditingId(null);
+              onUndo();
+            }}
+            className="glass-card-action h-7 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--glass-border-strong)]"
+            aria-label="Deshacer última mano"
+          >
+            <Undo2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <span>Deshacer</span>
+          </button>
+        )}
       </div>
 
       {/* Scrollable hairline list */}

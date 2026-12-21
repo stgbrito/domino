@@ -66,6 +66,8 @@
   --glass-shadow: 0 20px 44px -18px rgba(0, 0, 0, 0.65);
   --glass-pill-shadow: 0 10px 26px -14px rgba(0, 0, 0, 0.7);
   --glass-sheet-shadow: 0 28px 64px -20px rgba(0, 0, 0, 0.85);
+  --card-action-shadow: inset 0 1px 0 0 var(--glass-specular),
+    inset 0 -1px 0 0 var(--glass-inner-shade);
 
   --primary-bg: linear-gradient(
     180deg,
@@ -170,6 +172,9 @@
     0 0 0 1px rgba(15, 23, 42, 0.045);
   --glass-sheet-shadow: 0 28px 64px -20px rgba(15, 23, 42, 0.22),
     0 0 0 1px rgba(15, 23, 42, 0.05);
+  --card-action-shadow: 0 1px 3px rgba(15, 23, 42, 0.06),
+    0 0 0 1px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 0 var(--glass-specular);
 
   --primary-bg: linear-gradient(
     180deg,
@@ -315,6 +320,56 @@
 
 .glass-key:active:not(:disabled) {
   transform: scale(0.955);
+}
+
+.glass-card-action {
+  background: var(--glass-key-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--card-action-shadow);
+  color: var(--text-primary);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease,
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glass-card-action:hover:not(:disabled) {
+  background: var(--glass-key-hover);
+  border-color: var(--glass-border-strong);
+}
+
+.glass-card-action:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.score-card-actions {
+  container-type: inline-size;
+}
+
+.pase-btn {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pase-btn-label {
+  font-size: 10px;
+  line-height: 1;
+}
+
+@container (min-width: 184px) {
+  .pase-btn {
+    flex-direction: row;
+    gap: 6px;
+  }
+
+  .pase-btn-label {
+    font-size: 12.5px;
+    line-height: 1.2;
+  }
 }
 
 .glass-primary {
