@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { InlineHistory } from './components/InlineHistory';
+import { InstallNotification } from './components/InstallNotification';
 import { ScoreCard } from './components/ScoreCard';
 import { ScoreEntrySheet } from './components/ScoreEntrySheet';
 import { SettingsSheet } from './components/SettingsSheet';
@@ -9,6 +10,7 @@ import { TablesSheet } from './components/TablesSheet';
 import { TopBar } from './components/TopBar';
 import { VictoryModal } from './components/VictoryModal';
 import { useDominoStore } from './hooks/useDominoStore';
+import { usePwaInstall } from './hooks/usePwaInstall';
 import { useWakeLock } from './hooks/useWakeLock';
 import { computeScores, getLeadingIds } from './lib/scoring';
 import type { BonusType, GameMode } from './types/domino';
@@ -34,6 +36,7 @@ export function App() {
     removeTable,
   } = useDominoStore();
   useWakeLock(state.settings.keepAwake);
+  const install = usePwaInstall();
 
   const historySectionRef = useRef<HTMLElement | null>(null);
 
@@ -138,8 +141,21 @@ export function App() {
   const isCompactGrid =
     state.settings.mode === 'individual' && state.participants.length > 2;
 
+  const hasOpenModal =
+    entryOpen ||
+    tablesOpen ||
+    settingsOpen ||
+    Boolean(activeCompletedMatch && !state.victoryDismissed) ||
+    pendingConfirm !== null;
+
   return (
-    <div className="ambient-canvas min-h-[100dvh] w-full flex flex-col px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
+    <div
+      className={`ambient-canvas min-h-[100dvh] w-full flex flex-col px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] ${
+        install.visible
+          ? 'pb-[max(5.5rem,calc(env(safe-area-inset-bottom)+4.5rem))]'
+          : 'pb-[max(2rem,env(safe-area-inset-bottom))]'
+      }`}
+    >
       <TopBar
         activeTableLabel={activeTable.label}
         targetScore={state.settings.targetScore}
@@ -313,6 +329,16 @@ export function App() {
         }
         onConfirm={handleConfirmAction}
         onCancel={() => setPendingConfirm(null)}
+      />
+
+      <InstallNotification
+        visible={install.visible}
+        suppressed={hasOpenModal}
+        canPromptNative={install.canPromptNative}
+        isInstalling={install.isInstalling}
+        platform={install.platform}
+        onInstall={install.promptInstall}
+        onDismiss={install.dismiss}
       />
     </div>
   );
